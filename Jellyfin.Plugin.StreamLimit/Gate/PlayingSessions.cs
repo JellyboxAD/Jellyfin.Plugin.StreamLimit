@@ -57,6 +57,35 @@ public static class PlayingSessions
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
+    /// Gets the network each playing stream of the user comes from (see
+    /// <see cref="ClientNetwork"/>), by stream key. Streams with an unknown network are left out;
+    /// with several sessions on one key, the last one that checked in wins.
+    /// </summary>
+    /// <param name="sessions">All server sessions.</param>
+    /// <param name="userId">The user.</param>
+    /// <param name="utcNow">Current UTC time.</param>
+    /// <param name="isExcluded">Optional filter for sessions that must not count (devices the limiter just stopped).</param>
+    /// <returns>The networks by stream key (case-insensitive).</returns>
+    public static IReadOnlyDictionary<string, string> GetPlayingNetworks(
+        IEnumerable<SessionInfo> sessions,
+        Guid userId,
+        DateTime utcNow,
+        Func<SessionInfo, bool>? isExcluded = null)
+    {
+        var networks = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var session in Playing(sessions, userId, utcNow, isExcluded).OrderBy(s => s.LastPlaybackCheckIn))
+        {
+            var network = ClientNetwork.FromEndPoint(session.RemoteEndPoint);
+            if (network is not null)
+            {
+                networks[StreamKey(session)] = network;
+            }
+        }
+
+        return networks;
+    }
+
+    /// <summary>
     /// Gets the key a session counts under: its device id, or its session id when it has none.
     /// </summary>
     /// <param name="session">The session.</param>
