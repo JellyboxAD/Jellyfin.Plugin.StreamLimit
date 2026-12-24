@@ -284,6 +284,27 @@
                         </div>
 
                         <div class="sl-group">
+                            <h3 class="sl-groupTitle">One place at a time</h3>
+                            <p class="fieldDescription sl-groupLead">All the streams of a user must come from the same public IP address, up to their limit. For example, with a limit of 3: up to 3 streams at home, and none from elsewhere meanwhile.</p>
+
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label>
+                                    <input id="SingleNetworkPerUser" name="SingleNetworkPerUser" type="checkbox" is="emby-checkbox" />
+                                    <span>Only one IP address at a time, per user</span>
+                                </label>
+                                <div class="fieldDescription checkboxFieldDescription">The first place to play wins. A device playing alone can change network (Wi-Fi to mobile data). Devices on the server's own local network count as one place. Users without a stream limit are not affected. Use with <em>Hard block</em> (Blocking).</div>
+                            </div>
+
+                            <div class="checkboxContainer checkboxContainer-withDescription">
+                                <label>
+                                    <input id="SingleNetworkExemptsOwnLimits" name="SingleNetworkExemptsOwnLimits" type="checkbox" is="emby-checkbox" />
+                                    <span>Except users with their own limit</span>
+                                </label>
+                                <div class="fieldDescription checkboxFieldDescription" id="slSingleNetworkExemptDesc">Users with a number in the table below can play from several IP addresses, up to that number.</div>
+                            </div>
+                        </div>
+
+                        <div class="sl-group">
                             <h3 class="sl-groupTitle">Per-user limits</h3>
                             <p class="fieldDescription sl-groupLead">Type a number to give a user their own limit. Leave it empty (or 0) to use the default.</p>
 
@@ -405,6 +426,11 @@
                             <div>
                                 <label class="textareaLabel sl-textLabel" for="MessageText">Text</label>
                                 <textarea id="MessageText" name="MessageText" class="emby-textarea sl-textarea" rows="3" placeholder="Active streams exceeded" maxlength="1000"></textarea>
+                            </div>
+                            <div class="inputContainer">
+                                <label class="inputLabel inputLabelUnfocused" for="NetworkMessageText">Text when already playing from another IP address</label>
+                                <input id="NetworkMessageText" name="NetworkMessageText" type="text" is="emby-input" placeholder="This account is already playing from another connection" maxlength="1000" />
+                                <div class="fieldDescription">Replaces the text above for streams blocked by <em>Only one IP address at a time</em> (Limits).</div>
                             </div>
                             <div class="sl-placeholders" role="group" aria-label="Insert a placeholder">
                                 <span class="fieldDescription">Insert:</span>
@@ -564,6 +590,8 @@
                 // ConfigVersion (read-only). def = the C# constructor default.
                 var FIELDS = [
                     { key: 'DefaultMaxStreams', type: 'int', def: 0 },
+                    { key: 'SingleNetworkPerUser', type: 'bool', def: false },
+                    { key: 'SingleNetworkExemptsOwnLimits', type: 'bool', def: true },
                     { key: 'EnableHardBlock', type: 'bool', def: true },
                     { key: 'BlockPlaybackInfo', type: 'bool', def: true },
                     { key: 'KillTranscodeJobs', type: 'bool', def: true },
@@ -574,6 +602,7 @@
                     { key: 'MaxTranscodesPerUser', type: 'int', def: 0 },
                     { key: 'MessageTitle', type: 'text', def: 'Stream Limit' },
                     { key: 'MessageText', type: 'text', def: 'Active streams exceeded' },
+                    { key: 'NetworkMessageText', type: 'text', def: 'This account is already playing from another connection' },
                     { key: 'EnableWebMessage', type: 'bool', def: true },
                     { key: 'NotifyNativeApps', type: 'bool', def: true },
                     { key: 'ShowLimitPopup', type: 'bool', def: false },
@@ -898,6 +927,9 @@
                         parts.push(plural(limited, 'user') + ' limited');
                     }
                     if (loaded) {
+                        if (savedValues.SingleNetworkPerUser) {
+                            parts.push('one IP per user');
+                        }
                         parts.push('hard block ' + (savedValues.EnableHardBlock ? 'on' : 'off'));
                         if (savedValues.MaxTranscodesPerUser > 0) {
                             parts.push(plural(savedValues.MaxTranscodesPerUser, 'transcode') + ' per user');
@@ -1090,7 +1122,7 @@
                     el('slPreviewText').textContent = renderTemplate(text.trim() ? text : 'Active streams exceeded');
                 }
 
-                ['MessageTitle', 'MessageText'].forEach(function (id) {
+                ['MessageTitle', 'MessageText', 'NetworkMessageText'].forEach(function (id) {
                     el(id).addEventListener('focus', function () {
                         lastMessageField = el(id);
                     });
@@ -1121,9 +1153,13 @@
                     el('slPlaybackInfoDesc').classList.toggle('sl-muted', !hardBlock);
                     el('CountPlaybacks').disabled = !hardBlock;
                     el('slCountPlaybacksDesc').classList.toggle('sl-muted', !hardBlock);
+                    var singleNetwork = el('SingleNetworkPerUser').checked;
+                    el('SingleNetworkExemptsOwnLimits').disabled = !singleNetwork;
+                    el('slSingleNetworkExemptDesc').classList.toggle('sl-muted', !singleNetwork);
                 }
 
                 el('EnableHardBlock').addEventListener('change', updateDependencies);
+                el('SingleNetworkPerUser').addEventListener('change', updateDependencies);
 
                 // Any change in the form: dirty state, effective limits, preview.
                 el('StreamLimiterConfigForm').addEventListener('input', function (e) {

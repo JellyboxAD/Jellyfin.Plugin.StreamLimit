@@ -72,6 +72,24 @@ public sealed class StreamSlotTracker
     /// <param name="playingDeviceIds">Device ids the session manager currently reports as playing for this user.</param>
     /// <returns>True when the request may proceed.</returns>
     public bool TryEnter(Guid userId, string deviceId, int limit, IReadOnlyCollection<string> playingDeviceIds)
+        => Enter(userId, deviceId, limit, playingDeviceIds, NetworkCheck.None) == SlotDecision.Allowed;
+
+    /// <summary>
+    /// Like <see cref="TryEnter"/>, also applying the "one network at a time" rule.
+    /// </summary>
+    /// <remarks>
+    /// The device that was there first wins: a streaming device that stays on its network is
+    /// never refused by this rule, only a new device, or one that changed network, is checked
+    /// against the others. A device streaming alone may change network freely (Wi-Fi to mobile
+    /// data).
+    /// </remarks>
+    /// <param name="userId">The requesting user.</param>
+    /// <param name="deviceId">The requesting device.</param>
+    /// <param name="limit">The user's effective limit (must be &gt; 0).</param>
+    /// <param name="playingDeviceIds">Device ids the session manager currently reports as playing for this user.</param>
+    /// <param name="network">The network of the request and of the playing devices.</param>
+    /// <returns>Whether the request may proceed, and why not.</returns>
+    public SlotDecision Enter(Guid userId, string deviceId, int limit, IReadOnlyCollection<string> playingDeviceIds, NetworkCheck network)
     {
         var userSlots = GetUserSlots(userId);
         var now = _clock.GetUtcNow();
@@ -86,11 +104,30 @@ public sealed class StreamSlotTracker
                 // slot: quality switches and next-episode moves are not new streams. A slot
                 // that is no longer held (only idle responses left) is a new stream.
                 userSlots.TryGetValue(deviceId, out var existing);
-                if ((existing is not null && IsHeld(existing, now))
-                    || playingDeviceIds.Contains(deviceId, StringComparer.OrdinalIgnoreCase))
+                var streaming = (existing is not null && IsHeld(existing, now))
+                                || playingDeviceIds.Contains(deviceId, StringComparer.OrdinalIgnoreCase);
+
+                if (IsRefusedByNetwork(userSlots, deviceId, existing, streaming, playingDeviceIds, network, now))
                 {
-                    Admit(userSlots, deviceId, existing, now);
-                    return true;
+                    if (!streaming)
+                    {
+                        return SlotDecision.OtherNetwork;
+                    }
+
+                    // It changed network while another device kept streaming: its own slot must
+                    // not hold a stream any longer (unless its old response still writes).
+                    if (existing is not null && !HasLiveRequest(existing, now))
+                    {
+                        Release(existing, now);
+                    }
+
+                    return SlotDecision.MovedToOtherNetwork;
+                }
+
+                if (streaming)
+                {
+                    Admit(userSlots, deviceId, existing, now, network.Current);
+                    return SlotDecision.Allowed;
                 }
 
                 var held = CountHeld(userSlots, playingDeviceIds, now, false);
@@ -105,11 +142,11 @@ public sealed class StreamSlotTracker
 
                 if (held >= limit)
                 {
-                    return false;
+                    return SlotDecision.LimitReached;
                 }
 
-                Admit(userSlots, deviceId, existing, now);
-                return true;
+                Admit(userSlots, deviceId, existing, now, network.Current);
+                return SlotDecision.Allowed;
             }
         }
         finally
@@ -129,6 +166,19 @@ public sealed class StreamSlotTracker
     /// <param name="playingDeviceIds">Device ids currently playing for this user.</param>
     /// <returns>True when a stream from this device would be allowed.</returns>
     public bool WouldAllow(Guid userId, string deviceId, int limit, IReadOnlyCollection<string> playingDeviceIds)
+        => Check(userId, deviceId, limit, playingDeviceIds, NetworkCheck.None) == SlotDecision.Allowed;
+
+    /// <summary>
+    /// Like <see cref="WouldAllow"/>, also applying the "one network at a time" rule of
+    /// <see cref="Enter"/>. Claims and releases nothing.
+    /// </summary>
+    /// <param name="userId">The requesting user.</param>
+    /// <param name="deviceId">The requesting device.</param>
+    /// <param name="limit">The user's effective limit (must be &gt; 0).</param>
+    /// <param name="playingDeviceIds">Device ids currently playing for this user.</param>
+    /// <param name="network">The network of the request and of the playing devices.</param>
+    /// <returns>Whether a stream from this device would be allowed, and why not.</returns>
+    public SlotDecision Check(Guid userId, string deviceId, int limit, IReadOnlyCollection<string> playingDeviceIds, NetworkCheck network)
     {
         var userSlots = GetUserSlots(userId);
         var now = _clock.GetUtcNow();
@@ -139,14 +189,20 @@ public sealed class StreamSlotTracker
             {
                 PruneUser(userSlots, now, aborts);
 
-                if ((userSlots.TryGetValue(deviceId, out var existing) && IsHeld(existing, now))
-                    || playingDeviceIds.Contains(deviceId, StringComparer.OrdinalIgnoreCase))
+                userSlots.TryGetValue(deviceId, out var existing);
+                var streaming = (existing is not null && IsHeld(existing, now))
+                                || playingDeviceIds.Contains(deviceId, StringComparer.OrdinalIgnoreCase);
+
+                if (IsRefusedByNetwork(userSlots, deviceId, existing, streaming, playingDeviceIds, network, now))
                 {
-                    return true;
+                    return streaming ? SlotDecision.MovedToOtherNetwork : SlotDecision.OtherNetwork;
                 }
 
-                return CountHeld(userSlots, playingDeviceIds, now, false) < limit
-                       || CountHeld(userSlots, playingDeviceIds, now, true) < limit;
+                return streaming
+                       || CountHeld(userSlots, playingDeviceIds, now, false) < limit
+                       || CountHeld(userSlots, playingDeviceIds, now, true) < limit
+                    ? SlotDecision.Allowed
+                    : SlotDecision.LimitReached;
             }
         }
         finally
@@ -164,8 +220,9 @@ public sealed class StreamSlotTracker
     /// <param name="deviceId">The device.</param>
     /// <param name="abort">Aborts the response (the gate passes <c>HttpContext.Abort</c>); used by an admin kick and the idle abort.</param>
     /// <param name="requestAborted">The request's <c>RequestAborted</c> token: once cancelled, the response no longer counts.</param>
+    /// <param name="network">The network of the request, null when unknown.</param>
     /// <returns>The registration of this response, to pass to <see cref="Touch"/> and <see cref="EndRequest"/>.</returns>
-    public MediaRequest BeginRequest(Guid userId, string deviceId, Action? abort = null, CancellationToken requestAborted = default)
+    public MediaRequest BeginRequest(Guid userId, string deviceId, Action? abort = null, CancellationToken requestAborted = default, string? network = null)
     {
         var now = _clock.GetUtcNow();
         var registration = new MediaRequest(abort, requestAborted, now);
@@ -176,7 +233,7 @@ public sealed class StreamSlotTracker
             // between TryEnter and BeginRequest may have released it, and a response
             // about to stream must always be counted.
             userSlots.TryGetValue(deviceId, out var slot);
-            slot = Admit(userSlots, deviceId, slot, now);
+            slot = Admit(userSlots, deviceId, slot, now, network);
             slot.Requests.Add(registration);
         }
 
@@ -469,7 +526,52 @@ public sealed class StreamSlotTracker
     private ConcurrentDictionary<string, SlotState> GetUserSlots(Guid userId)
         => _slots.GetOrAdd(userId, static _ => new ConcurrentDictionary<string, SlotState>(StringComparer.OrdinalIgnoreCase));
 
-    private static SlotState Admit(ConcurrentDictionary<string, SlotState> userSlots, string deviceId, SlotState? slot, DateTimeOffset now)
+    // Whether the "one network at a time" rule refuses the device: another stream of the user
+    // is on another network, and the device is new or is not where its stream started.
+    private bool IsRefusedByNetwork(
+        ConcurrentDictionary<string, SlotState> userSlots,
+        string deviceId,
+        SlotState? existing,
+        bool streaming,
+        IReadOnlyCollection<string> playingDeviceIds,
+        NetworkCheck network,
+        DateTimeOffset now)
+    {
+        if (!network.Enforce || network.Current is null)
+        {
+            return false;
+        }
+
+        // The slot's network only, never the session's: the session already carries the address
+        // of the current request, so it cannot tell that the device moved.
+        if (streaming && string.Equals(existing?.Network, network.Current, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var counted = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { deviceId };
+        foreach (var (otherId, slot) in userSlots)
+        {
+            // Abandoned slots (a closed tab) are ignored, as the stream limit does before denying.
+            if (!IsHeld(slot, now) || IsAbandoned(otherId, slot, playingDeviceIds, now) || !counted.Add(otherId))
+            {
+                continue;
+            }
+
+            if (IsOther(slot.Network ?? network.Playing.GetValueOrDefault(otherId), network.Current))
+            {
+                return true;
+            }
+        }
+
+        // Playing devices without recent traffic: a paused player.
+        return playingDeviceIds.Any(id => counted.Add(id) && IsOther(network.Playing.GetValueOrDefault(id), network.Current));
+    }
+
+    private static bool IsOther(string? network, string current)
+        => network is not null && !string.Equals(network, current, StringComparison.Ordinal);
+
+    private static SlotState Admit(ConcurrentDictionary<string, SlotState> userSlots, string deviceId, SlotState? slot, DateTimeOffset now, string? network)
     {
         if (slot is null)
         {
@@ -479,6 +581,7 @@ public sealed class StreamSlotTracker
 
         slot.LastSeenUtc = now;
         slot.ReleasedAtUtc = DateTimeOffset.MinValue;
+        slot.Network = network ?? slot.Network;
         return slot;
     }
 
@@ -728,6 +831,9 @@ public sealed class StreamSlotTracker
         // Set by a stop report or the abandoned-slot rule while idle responses are still open:
         // activity up to this instant no longer counts. MinValue when not released.
         public DateTimeOffset ReleasedAtUtc { get; set; } = DateTimeOffset.MinValue;
+
+        // Where the device streams from (see ClientNetwork); null when unknown.
+        public string? Network { get; set; }
 
         // Open media responses (reference equality).
         public HashSet<MediaRequest> Requests { get; } = new();

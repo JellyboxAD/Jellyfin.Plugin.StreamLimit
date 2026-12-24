@@ -23,6 +23,7 @@ namespace Jellyfin.Plugin.StreamLimit;
 /// <param name="BlockedBy">Which enforcement layer blocked the stream.</param>
 /// <param name="Active">The user's other streams counted by the plugin.</param>
 /// <param name="OtherDevices">Names of the user's other playing devices, comma-separated.</param>
+/// <param name="OtherNetwork">Whether it was blocked for coming from another network than the user's other streams.</param>
 public sealed record BlockedStream(
     Guid UserId,
     string? UserName,
@@ -33,7 +34,8 @@ public sealed record BlockedStream(
     int Limit,
     string BlockedBy,
     int Active = 0,
-    string? OtherDevices = null)
+    string? OtherDevices = null,
+    bool OtherNetwork = false)
 {
     /// <summary>
     /// Gets the values of the blocked-message placeholders for this block.
@@ -196,11 +198,13 @@ public sealed class BlockActivityLogger
         var device = Or(blocked.DeviceName, blocked.DeviceId);
 
         var name = string.Format(CultureInfo.InvariantCulture, "{0} was blocked from streaming on {1} (stream limit)", user, device);
-        var shortOverview = string.Format(
-            CultureInfo.InvariantCulture,
-            "Limit of {0} simultaneous stream{1} reached",
-            blocked.Limit,
-            blocked.Limit == 1 ? string.Empty : "s");
+        var shortOverview = blocked.OtherNetwork
+            ? "Already playing from another IP address"
+            : string.Format(
+                CultureInfo.InvariantCulture,
+                "Limit of {0} simultaneous stream{1} reached",
+                blocked.Limit,
+                blocked.Limit == 1 ? string.Empty : "s");
 
         var overview = new StringBuilder()
             .Append("User: ").Append(user).Append('\n')

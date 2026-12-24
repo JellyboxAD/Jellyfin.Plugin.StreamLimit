@@ -19,6 +19,11 @@ public class PluginConfiguration : MediaBrowser.Model.Plugins.BasePluginConfigur
     public const string DefaultMessageText = "Active streams exceeded";
 
     /// <summary>
+    /// Default message text of a stream blocked by <see cref="SingleNetworkPerUser"/>.
+    /// </summary>
+    public const string DefaultNetworkMessageText = "This account is already playing from another connection";
+
+    /// <summary>
     /// Initializes a new instance of the <see cref="PluginConfiguration"/> class.
     /// </summary>
     public PluginConfiguration()
@@ -42,8 +47,36 @@ public class PluginConfiguration : MediaBrowser.Model.Plugins.BasePluginConfigur
         WebhookOnAdminKick = false;
         CountPlaybacks = false;
         MaxTranscodesPerUser = 0;
+        SingleNetworkPerUser = false;
+        SingleNetworkExemptsOwnLimits = true;
+        NetworkMessageText = DefaultNetworkMessageText;
         ConfigVersion = 0;
     }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether all the simultaneous streams of a user must come
+    /// from the same network (public IP address). Off by default. On, the stream limit counts
+    /// within that network, and a stream from any other network is refused while one is active:
+    /// for example, a limit of 3 allows 3 streams at home and none from elsewhere meanwhile.
+    /// Only applies to users with a stream limit. See <see cref="Gate.ClientNetwork"/> for what
+    /// counts as one network.
+    /// </summary>
+    [XmlElement(ElementName = "SingleNetworkPerUser")]
+    public bool SingleNetworkPerUser { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether users with their own stream limit are left out of
+    /// <see cref="SingleNetworkPerUser"/>. On by default: a limit set by hand is an exception.
+    /// </summary>
+    [XmlElement(ElementName = "SingleNetworkExemptsOwnLimits")]
+    public bool SingleNetworkExemptsOwnLimits { get; set; }
+
+    /// <summary>
+    /// Gets or sets the text of the message shown when a stream is blocked by
+    /// <see cref="SingleNetworkPerUser"/>.
+    /// </summary>
+    [XmlElement(ElementName = "NetworkMessageText")]
+    public string NetworkMessageText { get; set; }
 
     /// <summary>
     /// Gets or sets a value indicating whether the stream limit counts each playback instead of
@@ -229,4 +262,19 @@ public class PluginConfiguration : MediaBrowser.Model.Plugins.BasePluginConfigur
     [XmlIgnore]
     public string ResolvedMessageText
         => string.IsNullOrWhiteSpace(MessageText) ? DefaultMessageText : MessageText;
+
+    /// <summary>
+    /// Gets the message text to display for a block, falling back to the default when empty.
+    /// </summary>
+    /// <param name="otherNetwork">Whether <see cref="SingleNetworkPerUser"/> blocked the stream.</param>
+    /// <returns>The message text.</returns>
+    public string GetMessageText(bool otherNetwork)
+    {
+        if (!otherNetwork)
+        {
+            return ResolvedMessageText;
+        }
+
+        return string.IsNullOrWhiteSpace(NetworkMessageText) ? DefaultNetworkMessageText : NetworkMessageText;
+    }
 }
