@@ -89,7 +89,8 @@ Defaults are safe: install, set a limit, done. The settings page (**Dashboard â†
 - The first place to play wins: a stream that stays on its network is never cut by this rule.
 - A device playing alone can change network (Wi-Fi to mobile data). If another device of the user is still playing on the first network, the one that moved is refused.
 - IPv6 clients are compared by `/64` prefix. A home where some devices use IPv4 and others IPv6 looks like two places: offer the server over only one of them.
-- Devices on the server's own local network (private addresses) count as one place. Behind a reverse proxy, set *Known proxies* in Jellyfin's networking settings; otherwise every client seems local and the rule blocks nobody.
+- A device that changes network while paused (or playing its buffer) is checked at its next media request; it never gets the devices that stayed home blocked.
+- Devices on the server's own local network (private addresses) count as one place, and the public address as another: at the server owner's home, use the same server address on every device. Behind a reverse proxy, set *Known proxies* in Jellyfin's networking settings; otherwise every client seems local and the rule blocks nobody.
 - It only applies to users with a stream limit. *Except users with their own limit* (on by default) leaves out those with a number in the table, and administrators follow *Never limit administrators*.
 - *Message â†’ Text when already playing from another IP address* sets its own message.
 
