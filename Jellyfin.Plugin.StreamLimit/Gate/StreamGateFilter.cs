@@ -169,34 +169,48 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
         }
 
         var playingDeviceIds = limit > 0 ? GetPlayingDeviceIds(userId) : Array.Empty<string>();
+        var network = limit > 0 ? GetNetworkCheck(context.HttpContext, userId) : NetworkCheck.None;
 
         if (kind == GateKind.StartupCheck)
         {
-            if (_tracker.WouldAllow(userId, deviceId, limit, playingDeviceIds))
+            var startup = _tracker.Check(userId, deviceId, limit, playingDeviceIds, network);
+            if (startup == SlotDecision.Allowed)
             {
                 await next().ConfigureAwait(false);
                 return;
             }
 
             _logger.LogInformation(
-                "Stream gate denied playback negotiation. User: {UserId}, device: {DeviceId}, limit: {Limit}",
+                "Stream gate denied playback negotiation. User: {UserId}, device: {DeviceId}, limit: {Limit}, reason: {Reason}",
                 userId,
                 deviceId,
-                limit);
-            var negotiationBlock = ReportBlocked(context.HttpContext, userId, deviceId, limit, playingDeviceIds);
+                limit,
+                startup);
+            var negotiationBlock = ReportBlocked(context.HttpContext, userId, deviceId, limit, playingDeviceIds, startup);
             context.Result = CreateStartupDenialResult(descriptor!.ActionName, negotiationBlock.Text);
             return;
         }
 
-        if (limit > 0 && !_tracker.TryEnter(userId, deviceId, limit, playingDeviceIds))
+        var decision = limit > 0
+            ? _tracker.Enter(userId, deviceId, limit, playingDeviceIds, network)
+            : SlotDecision.Allowed;
+        if (decision != SlotDecision.Allowed)
         {
+            if (decision == SlotDecision.MovedToOtherNetwork)
+            {
+                // Its session is still reported as playing, now from the other network: it must
+                // not count, or it would keep the user's other devices from starting a stream.
+                _enforcedDevices.Record(userId, deviceId);
+            }
+
             _logger.LogInformation(
-                "Stream gate denied media request. User: {UserId}, device: {DeviceId}, limit: {Limit}, action: {Action}",
+                "Stream gate denied media request. User: {UserId}, device: {DeviceId}, limit: {Limit}, reason: {Reason}, action: {Action}",
                 userId,
                 deviceId,
                 limit,
+                decision,
                 descriptor!.ActionName);
-            var mediaBlock = ReportBlocked(context.HttpContext, userId, deviceId, limit, playingDeviceIds);
+            var mediaBlock = ReportBlocked(context.HttpContext, userId, deviceId, limit, playingDeviceIds, decision);
             context.Result = Forbidden(mediaBlock.Text);
             return;
         }
@@ -270,7 +284,7 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
         // Without a device limit (only the transcode limit applies) the response holds no slot.
         var holdsSlot = limit > 0;
         var registration = holdsSlot
-            ? _tracker.BeginRequest(userId, deviceId, httpContext.Abort, httpContext.RequestAborted)
+            ? _tracker.BeginRequest(userId, deviceId, httpContext.Abort, httpContext.RequestAborted, network.Current)
             : _tracker.CreateDetachedRequest(httpContext.Abort, httpContext.RequestAborted);
         if (tracked)
         {
@@ -522,12 +536,29 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
             DateTime.UtcNow,
             s => _enforcedDevices.IsEnforced(userId, PlayingSessions.StreamKey(s)));
 
-    private static (string Title, string Text) RenderMessage(MessageValues values)
+    // The request's network is always passed on, so the slots know theirs when the rule is
+    // turned on while people are watching.
+    private NetworkCheck GetNetworkCheck(HttpContext httpContext, Guid userId)
+    {
+        var current = ClientNetwork.FromAddress(httpContext.Connection.RemoteIpAddress);
+        return _limitManager.IsSingleNetwork(userId)
+            ? new NetworkCheck(
+                true,
+                current,
+                PlayingSessions.GetPlayingNetworks(
+                    _sessionManager.Sessions,
+                    userId,
+                    DateTime.UtcNow,
+                    s => _enforcedDevices.IsEnforced(userId, PlayingSessions.StreamKey(s))))
+            : NetworkCheck.None with { Current = current };
+    }
+
+    private static (string Title, string Text) RenderMessage(MessageValues values, bool otherNetwork = false)
     {
         var configuration = Plugin.Instance?.Configuration;
         return (
             MessageTemplate.Render(configuration?.ResolvedMessageTitle ?? PluginConfiguration.DefaultMessageTitle, values),
-            MessageTemplate.Render(configuration?.ResolvedMessageText ?? PluginConfiguration.DefaultMessageText, values));
+            MessageTemplate.Render(configuration?.GetMessageText(otherNetwork) ?? PluginConfiguration.DefaultMessageText, values));
     }
 
     // Everything a denial does besides answering: resolve the message for this block, tag
@@ -538,9 +569,11 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
         Guid userId,
         string deviceId,
         int limit,
-        IReadOnlyCollection<string> playingDeviceIds)
+        IReadOnlyCollection<string> playingDeviceIds,
+        SlotDecision decision)
     {
-        var message = RenderMessage(MessageValues.Empty);
+        var otherNetwork = decision is SlotDecision.OtherNetwork or SlotDecision.MovedToOtherNetwork;
+        var message = RenderMessage(MessageValues.Empty, otherNetwork);
         try
         {
             var userSessions = _sessionManager.Sessions.Where(s => s.UserId.Equals(userId)).ToList();
@@ -561,9 +594,10 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
                 limit,
                 "HTTP gate",
                 otherDevices.Count,
-                MessageTemplate.DescribeDevices(otherDevices, userSessions));
+                MessageTemplate.DescribeDevices(otherDevices, userSessions),
+                otherNetwork);
 
-            message = RenderMessage(blocked.MessageValues);
+            message = RenderMessage(blocked.MessageValues, otherNetwork);
             NotifyDeviceThrottled(userId, deviceId, message);
             _activityLogger.LogBlocked(blocked);
 

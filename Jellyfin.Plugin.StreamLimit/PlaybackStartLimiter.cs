@@ -140,7 +140,18 @@ public sealed class PlaybackStartLimiter : IEventConsumer<PlaybackStartEventArgs
                 activeStreamsForUser,
                 maxStreamsAllowed);
 
-            if (activeStreamsForUser <= maxStreamsAllowed)
+            // The HTTP gate already refuses these; this covers the hard block being off.
+            var otherNetwork = _limitManager.IsSingleNetwork(userId)
+                               && NetworkRule.IsElsewhere(
+                                   startingKey,
+                                   ClientNetwork.FromEndPoint(session.RemoteEndPoint),
+                                   PlayingSessions.GetPlayingNetworks(
+                                       _sessionManager.Sessions,
+                                       userId,
+                                       DateTime.UtcNow,
+                                       s => _enforcedDevices.IsEnforced(userId, PlayingSessions.StreamKey(s))));
+
+            if (activeStreamsForUser <= maxStreamsAllowed && !otherNetwork)
             {
                 // A legitimate start: if this device was stopped earlier, it counts again.
                 _enforcedDevices.Clear(userId, startingKey);
@@ -163,7 +174,8 @@ public sealed class PlaybackStartLimiter : IEventConsumer<PlaybackStartEventArgs
                 maxStreamsAllowed,
                 "playback start limiter",
                 activeStreamsForUser - 1,
-                MessageTemplate.DescribeDevices(otherDevices, userSessions));
+                MessageTemplate.DescribeDevices(otherDevices, userSessions),
+                otherNetwork);
 
             await LimitPlayback(eventArgs, session, blocked, taskNumber).ConfigureAwait(false);
         }
@@ -181,8 +193,9 @@ public sealed class PlaybackStartLimiter : IEventConsumer<PlaybackStartEventArgs
     {
         var context = taskNumber.ToString(CultureInfo.InvariantCulture);
         _logger.LogInformation(
-            "[{TaskNumber}] Limit exceeded. Stopping playback on session {SessionId} (client: {Client}, device: {Device})",
+            "[{TaskNumber}] {Reason}. Stopping playback on session {SessionId} (client: {Client}, device: {Device})",
             taskNumber,
+            blocked.OtherNetwork ? "Already playing from another network" : "Limit exceeded",
             session.Id,
             session.Client,
             session.DeviceName);
@@ -216,7 +229,7 @@ public sealed class PlaybackStartLimiter : IEventConsumer<PlaybackStartEventArgs
                 session.UserId,
                 blocked.DeviceId,
                 MessageTemplate.Render(configuration.ResolvedMessageTitle, blocked.MessageValues),
-                MessageTemplate.Render(configuration.ResolvedMessageText, blocked.MessageValues),
+                MessageTemplate.Render(configuration.GetMessageText(blocked.OtherNetwork), blocked.MessageValues),
                 context).ConfigureAwait(false);
         }
 

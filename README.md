@@ -32,6 +32,7 @@ Installing from the repository is recommended: you get automatic updates and the
 - 👑 **Administrators exempt** by default (can be turned off)
 - 🚧 **Hard block at the HTTP level** *(BETA)*: media requests over the limit get `403` before a single byte is served. A stream that is never served cannot be played, whatever the client (native apps, Infuse, external players, custom apps).
 - 🗂️ **Count each playback, not each device** *(BETA, opt-in)*: browser tabs share one device id, so by default they count as one stream; this counts each of them
+- 📍 **One IP address at a time** *(opt-in)*: a user's simultaneous streams must all come from the same public IP address
 - 🔥 **Video transcode limit per user** *(opt-in)*: caps how many video transcodes one account runs at once, so it cannot saturate the server's encoder
 - 🙅 **Clean refusal at setup** *(BETA)*: `PlaybackInfo` answers "playback not allowed", so clients fail before loading instead of spinning
 - 💬 **Your own message on web clients** *(BETA)*: one popup with your title/text instead of the generic dialog, in every language — with placeholders such as `{{devices}}` (where the user is already watching)
@@ -74,6 +75,23 @@ Defaults are safe: install, set a limit, done. The settings page (**Dashboard �
 - A paused stream still counts while its client keeps reporting playback to Jellyfin (most clients do, every few seconds). A media connection left open without sending anything (phone asleep, network lost, app killed) does not.
 - Administrators are not limited while *Never limit administrators* is on (default); the table shows which limit applies to each user and why.
 - **Set the own limit of the users shown** applies one value to every user matching the search, in one go.
+
+### One IP address at a time
+
+*Limits → Only one IP address at a time, per user* (off by default). All the simultaneous streams of a user must come from the same public IP address; the stream limit counts within it. The limit itself is still yours to set (unlimited by default). For example, for a user with a limit of 3:
+
+| Situation | Result |
+|---|---|
+| Up to 3 devices behind the same IP address | Allowed |
+| A 4th device behind it | Blocked by the limit |
+| Any device from another IP address while one is playing | Blocked by this rule |
+
+- The first place to play wins: a stream that stays on its network is never cut by this rule.
+- A device playing alone can change network (Wi-Fi to mobile data). If another device of the user is still playing on the first network, the one that moved is refused.
+- IPv6 clients are compared by `/64` prefix. A home where some devices use IPv4 and others IPv6 looks like two places: offer the server over only one of them.
+- Devices on the server's own local network (private addresses) count as one place. Behind a reverse proxy, set *Known proxies* in Jellyfin's networking settings; otherwise every client seems local and the rule blocks nobody.
+- It only applies to users with a stream limit. *Except users with their own limit* (on by default) leaves out those with a number in the table, and administrators follow *Never limit administrators*.
+- *Message → Text when already playing from another IP address* sets its own message.
 
 ### Blocking
 

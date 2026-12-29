@@ -77,7 +77,9 @@ public sealed class WebhookNotifier
         var evt = CreateEvent(
             WebhookPayloads.StreamBlocked,
             "Stream blocked",
-            string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{user} was blocked from streaming on {device} (limit {blocked.Limit}, {blocked.Active} already playing)."),
+            blocked.OtherNetwork
+                ? $"{user} was blocked from streaming on {device} (already playing from another IP address)."
+                : string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{user} was blocked from streaming on {device} (limit {blocked.Limit}, {blocked.Active} already playing)."),
             blocked);
         SendDetached(uri, evt);
     }

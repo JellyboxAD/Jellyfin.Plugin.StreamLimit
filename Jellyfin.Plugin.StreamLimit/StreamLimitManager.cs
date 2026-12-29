@@ -5,6 +5,7 @@ using System.Threading;
 using Jellyfin.Data;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.StreamLimit.Configuration;
+using Jellyfin.Plugin.StreamLimit.Gate;
 using MediaBrowser.Controller.Library;
 using Microsoft.Extensions.Logging;
 
@@ -64,6 +65,16 @@ public class StreamLimitManager
     /// <returns>True when exempt.</returns>
     public bool IsExempt(Guid userId)
         => Configuration?.ExemptAdministrators == true && IsAdministrator(userId);
+
+    /// <summary>
+    /// Whether all the streams of a user must come from the same network (see
+    /// <see cref="NetworkRule"/>).
+    /// </summary>
+    /// <param name="userId">The user id.</param>
+    /// <returns>True when the rule applies to the user.</returns>
+    public bool IsSingleNetwork(Guid userId)
+        => Configuration is { SingleNetworkPerUser: true } configuration
+           && NetworkRule.Applies(configuration, GetExplicitLimit(userId) is not null, IsExempt(userId));
 
     /// <summary>
     /// Gets a user's name.
