@@ -58,6 +58,9 @@ public class StreamLimitClientController : ControllerBase
   var TEXT = {{textJson}};
   var suppressUntil = 0;
   var lastShown = 0;
+  // Wording of the last block, so a retry answered locally gives the same reason.
+  var lastTitle = null;
+  var lastText = null;
 
   // Header values are percent-encoded UTF-8; absent or undecodable -> null.
   function decodeHeader(value) {
@@ -142,6 +145,8 @@ public class StreamLimitClientController : ControllerBase
   function trigger(title, text) {
     suppressUntil = Date.now() + 6000;
     retryBlockedUntil = Date.now() + 8000;
+    lastTitle = title;
+    lastText = text;
     stopPlayback();
     showModal(title, text);
     hideSpinner();
@@ -161,7 +166,7 @@ public class StreamLimitClientController : ControllerBase
 
   function refuseLocally() {
     suppressUntil = Date.now() + 6000;
-    showModal(null, null);
+    showModal(lastTitle, lastText);
     hideSpinner();
     sweepDialogs();
   }

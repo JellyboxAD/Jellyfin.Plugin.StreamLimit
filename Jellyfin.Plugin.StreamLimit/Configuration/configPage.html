@@ -423,7 +423,7 @@
                                 <label class="inputLabel inputLabelUnfocused" for="MessageTitle">Title</label>
                                 <input id="MessageTitle" name="MessageTitle" type="text" is="emby-input" placeholder="Stream Limit" maxlength="200" />
                             </div>
-                            <div>
+                            <div class="inputContainer">
                                 <label class="textareaLabel sl-textLabel" for="MessageText">Text</label>
                                 <textarea id="MessageText" name="MessageText" class="emby-textarea sl-textarea" rows="3" placeholder="Active streams exceeded" maxlength="1000"></textarea>
                             </div>
@@ -1114,17 +1114,24 @@
                     });
                 }
 
+                // The text shown in the preview: the last of the two that was focused.
+                var previewedText = el('MessageText');
+
                 function updatePreview() {
                     var title = el('MessageTitle').value;
-                    var text = el('MessageText').value;
-                    // Same fallback as the server: blank wording uses the default.
+                    var text = previewedText.value;
+                    // Same fallback as the server: blank wording uses the default (the placeholder).
                     el('slPreviewTitle').textContent = renderTemplate(title.trim() ? title : 'Stream Limit');
-                    el('slPreviewText').textContent = renderTemplate(text.trim() ? text : 'Active streams exceeded');
+                    el('slPreviewText').textContent = renderTemplate(text.trim() ? text : previewedText.placeholder);
                 }
 
                 ['MessageTitle', 'MessageText', 'NetworkMessageText'].forEach(function (id) {
                     el(id).addEventListener('focus', function () {
                         lastMessageField = el(id);
+                        if (id !== 'MessageTitle') {
+                            previewedText = el(id);
+                            updatePreview();
+                        }
                     });
                     el(id).addEventListener('input', updatePreview);
                 });

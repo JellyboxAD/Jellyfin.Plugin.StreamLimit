@@ -158,6 +158,77 @@ public class NetworkRuleTests
         Assert.Equal(SlotDecision.Allowed, _tracker.Enter(User, "phone", 3, ["tv"], From(Home, ("tv", Other))));
     }
 
+    // ------------ a device that left home without asking for media (paused, on its buffer) -----
+    // Its session already carries the new address; only its next media request can be refused.
+    private void TvAndPhoneAtHome_PhoneLeavesWhilePaused()
+    {
+        Enter("tv", Home);
+        Enter("phone", Home);
+        _clock.Advance(TimeSpan.FromSeconds(80));
+    }
+
+    private SlotDecision EnterAfterPhoneLeft(string device, string network)
+        => _tracker.Enter(User, device, 3, ["tv", "phone"], From(network, ("tv", Home), ("phone", Other)));
+
+    [Fact]
+    public void PhoneLeftWhilePaused_DevicesAtHomeAreNotBlocked()
+    {
+        TvAndPhoneAtHome_PhoneLeavesWhilePaused();
+
+        Assert.Equal(SlotDecision.Allowed, _tracker.Check(User, "tv", 3, ["tv", "phone"], From(Home, ("tv", Home), ("phone", Other))));
+        // The TV resumes after its slot expired, and a new device starts at home.
+        Assert.Equal(SlotDecision.Allowed, EnterAfterPhoneLeft("tv", Home));
+        Assert.Equal(SlotDecision.Allowed, EnterAfterPhoneLeft("tablet", Home));
+    }
+
+    [Fact]
+    public void PhoneLeftWhilePaused_IsRefusedWhenItAsksForMedia()
+    {
+        TvAndPhoneAtHome_PhoneLeavesWhilePaused();
+
+        Assert.Equal(SlotDecision.MovedToOtherNetwork, EnterAfterPhoneLeft("phone", Other));
+        Assert.Equal(SlotDecision.OtherNetwork, EnterAfterPhoneLeft("laptop", Other));
+        // The refusal must not have moved its start network.
+        Assert.Equal(Home, _tracker.GetStartNetwork(User, "phone"));
+    }
+
+    [Fact]
+    public void PhoneAloneLeftWhilePaused_DoesNotBlockWhereItIsNow()
+    {
+        Enter("phone", Home);
+        _clock.Advance(TimeSpan.FromSeconds(80));
+
+        Assert.Equal(SlotDecision.Allowed, _tracker.Enter(User, "laptop", 3, ["phone"], From(Other, ("phone", Other))));
+    }
+
+    [Fact]
+    public void PausedDevice_StillRefusesAThirdNetwork()
+    {
+        Enter("phone", Home);
+        _clock.Advance(TimeSpan.FromSeconds(80));
+
+        Assert.Equal(SlotDecision.OtherNetwork, _tracker.Enter(User, "laptop", 3, ["phone"], From("192.0.2.9", ("phone", Other))));
+    }
+
+    [Fact]
+    public void StartNetwork_FollowsAdmissions_AndIsForgottenAfterItsLifetime()
+    {
+        Enter("phone", Home);
+        Enter("phone", null);
+        Assert.Equal(Home, _tracker.GetStartNetwork(User, "PHONE"));
+        Enter("phone", Other);
+        Assert.Equal(Other, _tracker.GetStartNetwork(User, "phone"));
+        Assert.Null(_tracker.GetStartNetwork(Guid.NewGuid(), "phone"));
+
+        _clock.Advance(StreamSlotTracker.StartNetworkLifetime);
+        _tracker.Sweep();
+        Assert.Equal(Other, _tracker.GetStartNetwork(User, "phone"));
+
+        _clock.Advance(TimeSpan.FromSeconds(1));
+        _tracker.Sweep();
+        Assert.Null(_tracker.GetStartNetwork(User, "phone"));
+    }
+
     // -------------------------------------- never on a guess ----------------------------------
     [Fact]
     public void UnknownNetworks_NeverConflict()
@@ -222,17 +293,35 @@ public class NetworkRuleTests
 
     // ------------------------------------- playback start -------------------------------------
     [Fact]
-    public void IsElsewhere_ComparesWithTheOtherStreamsOnly()
+    public void ConflictsWithPlaying_ComparesWithTheOtherStreamsOnly()
     {
+        bool Conflicts(string key, string? network, IReadOnlyDictionary<string, string> others)
+            => NetworkRule.ConflictsWithPlaying(key, network, others, _ => null);
+
         var playing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["tv"] = Home, ["phone"] = Other };
 
-        Assert.True(NetworkRule.IsElsewhere("phone", Other, playing));
-        Assert.True(NetworkRule.IsElsewhere("tablet", Home, playing));
-        Assert.False(NetworkRule.IsElsewhere("tablet", null, playing));
+        Assert.True(Conflicts("phone", Other, playing));
+        Assert.True(Conflicts("tablet", Home, playing));
+        Assert.False(Conflicts("tablet", null, playing));
 
         playing.Remove("phone");
-        Assert.False(NetworkRule.IsElsewhere("tablet", Home, playing));
-        Assert.False(NetworkRule.IsElsewhere("TV", Other, playing));
+        Assert.False(Conflicts("tablet", Home, playing));
+        Assert.False(Conflicts("TV", Other, playing));
+    }
+
+    [Fact]
+    public void ConflictsWithPlaying_NextEpisodeAtHome_AfterThePhoneLeft()
+    {
+        _tracker.RememberNetwork(User, "tv", Home);
+        _tracker.RememberNetwork(User, "phone", Home);
+        var playing = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) { ["tv"] = Home, ["phone"] = Other };
+        bool Conflicts(string key, string network)
+            => NetworkRule.ConflictsWithPlaying(key, network, playing, k => _tracker.GetStartNetwork(User, k));
+
+        Assert.False(Conflicts("tv", Home));
+        Assert.False(Conflicts("tablet", Home));
+        // The one that left is stopped at its own next start.
+        Assert.True(Conflicts("phone", Other));
     }
 
     [Fact]

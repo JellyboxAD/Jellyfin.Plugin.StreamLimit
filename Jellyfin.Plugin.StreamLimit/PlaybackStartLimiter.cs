@@ -46,7 +46,7 @@ public sealed class PlaybackStartLimiter : IEventConsumer<PlaybackStartEventArgs
     /// <param name="sessionManager">Instance of the <see cref="ISessionManager"/> interface.</param>
     /// <param name="limitManager">The stream limit manager.</param>
     /// <param name="enforcedDevices">The registry of devices the limit was enforced on.</param>
-    /// <param name="tracker">The gate's slot tracker (for the other devices of the message).</param>
+    /// <param name="tracker">The gate's slot tracker (the other devices of the message, and where each device started).</param>
     /// <param name="playSessions">The registry of the sessions' PlaySessionIds.</param>
     /// <param name="enforcer">The shared stop actions.</param>
     /// <param name="activityLogger">The activity log writer for blocked streams.</param>
@@ -141,20 +141,23 @@ public sealed class PlaybackStartLimiter : IEventConsumer<PlaybackStartEventArgs
                 maxStreamsAllowed);
 
             // The HTTP gate already refuses these; this covers the hard block being off.
+            var startingNetwork = ClientNetwork.FromEndPoint(session.RemoteEndPoint);
             var otherNetwork = _limitManager.IsSingleNetwork(userId)
-                               && NetworkRule.IsElsewhere(
+                               && NetworkRule.ConflictsWithPlaying(
                                    startingKey,
-                                   ClientNetwork.FromEndPoint(session.RemoteEndPoint),
+                                   startingNetwork,
                                    PlayingSessions.GetPlayingNetworks(
                                        _sessionManager.Sessions,
                                        userId,
                                        DateTime.UtcNow,
-                                       s => _enforcedDevices.IsEnforced(userId, PlayingSessions.StreamKey(s))));
+                                       s => _enforcedDevices.IsEnforced(userId, PlayingSessions.StreamKey(s))),
+                                   key => _tracker.GetStartNetwork(userId, key));
 
             if (activeStreamsForUser <= maxStreamsAllowed && !otherNetwork)
             {
                 // A legitimate start: if this device was stopped earlier, it counts again.
                 _enforcedDevices.Clear(userId, startingKey);
+                _tracker.RememberNetwork(userId, startingKey, startingNetwork);
                 return;
             }
 
