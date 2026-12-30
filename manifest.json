@@ -9,6 +9,22 @@
         "imageUrl": "https://raw.githubusercontent.com/JellyboxAD/Jellyfin.Plugin.StreamLimit/refs/heads/main/Readme-data/LOGO.png",
         "versions": [
             {
+                "version": "1.1.1.5",
+                "changelog": "Jellyfin 12 build of v1.1.0.5 (same changes — see the 1.1.0.5 entry). Servers pick the right build automatically: 10.11 installs 1.1.0.5, Jellyfin 12 installs 1.1.1.5.",
+                "targetAbi": "12.0.0.0",
+                "sourceUrl": "https://github.com/JellyboxAD/Jellyfin.Plugin.StreamLimit/releases/download/v1.1.0.5/StreamLimit-v1.1.0.5-jellyfin12.zip",
+                "timestamp": "2026-12-30T00:22:06Z",
+                "checksum": "0D3C9BA168FE571FF28B545AD92F594F"
+            },
+            {
+                "version": "1.1.0.5",
+                "changelog": "- NEW: \"Only one IP address at a time, per user\" (Limits, off by default), by @cer0Labs (PR #21): all the simultaneous streams of a user must come from the same public IP address (IPv6: same /64), and the limit counts within it. Users with their own limit are left out by default, and these blocks have their own message\n- A phone that leaves home while paused does not get the devices that stayed home blocked: each device keeps the network it started from\n- Fixed a Chromecast counting as two streams (the TV and the phone) in direct play: a second device was refused at a limit of 2, and seeking could fail at a limit of 1. A cast now counts as one stream, the TV's\n- The web popup shown again after an automatic retry keeps the reason of the block",
+                "targetAbi": "10.11.0.0",
+                "sourceUrl": "https://github.com/JellyboxAD/Jellyfin.Plugin.StreamLimit/releases/download/v1.1.0.5/StreamLimit-v1.1.0.5.zip",
+                "timestamp": "2026-12-30T00:22:06Z",
+                "checksum": "E8578916FD4E8F6953860D915EF97A89"
+            },
+            {
                 "version": "1.1.1.4",
                 "changelog": "Jellyfin 12 build of v1.1.0.4 (same changes — see the 1.1.0.4 entry). Servers pick the right build automatically: 10.11 installs 1.1.0.4, Jellyfin 12 installs 1.1.1.4.",
                 "targetAbi": "12.0.0.0",
