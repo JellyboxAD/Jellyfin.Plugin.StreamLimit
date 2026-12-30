@@ -287,6 +287,10 @@ The release workflow then runs the tests on both builds, builds both zips, creat
 4. Push to the branch (`git push origin feature/AmazingFeature`)
 5. Open a Pull Request
 
+### Contributors
+
+- [@cer0Labs](https://github.com/cer0Labs): *Only one IP address at a time, per user* ([#21](https://github.com/JellyboxAD/Jellyfin.Plugin.StreamLimit/pull/21))
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

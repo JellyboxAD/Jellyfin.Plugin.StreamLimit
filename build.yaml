@@ -1,6 +1,6 @@
 name: "StreamLimit"
 guid: "d98fbe02-daf3-4c09-a832-4b4e1d07326c"
-version: "1.1.0.3"
+version: "1.1.0.5"
 targetAbi: "10.11.0.0"
 framework: "net9.0"
 overview: "Stream Limiter"
@@ -11,6 +11,12 @@ timestamp: "2026-07-17T00:00:00Z"
 artifacts:
   - "Jellyfin.Plugin.StreamLimit.dll"
 changelog: |-
+
+  ### [v1.1.0.5]
+  - NEW: "Only one IP address at a time, per user" (Limits, off by default), by @cer0Labs (PR #21): all the simultaneous streams of a user must come from the same public IP address (IPv6: same /64), and the limit counts within it. Users with their own limit are left out by default, and these blocks have their own message
+  - A phone that leaves home while paused does not get the devices that stayed home blocked: each device keeps the network it started from
+  - Fixed a Chromecast counting as two streams (the TV and the phone) in direct play: a second device was refused at a limit of 2, and seeking could fail at a limit of 1. A cast now counts as one stream, the TV's
+  - The web popup shown again after an automatic retry keeps the reason of the block
 
   ### [v1.1.0.4]
   - NEW: "Count each playback, not each device" (Blocking, beta, off by default): browser tabs share one device id and one Jellyfin session, so they counted as one stream; on, each playback counts (PlaySessionId), also against a copied device id. A playback is refused only once it really overlaps another one, so a quality switch or the next episode is never refused
