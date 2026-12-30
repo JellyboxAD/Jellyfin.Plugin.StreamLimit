@@ -38,6 +38,7 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
 {
     private readonly StreamSlotTracker _tracker;
     private readonly EnforcedDeviceRegistry _enforcedDevices;
+    private readonly CastReceiverRegistry _castReceivers;
     private readonly BlockActivityLogger _activityLogger;
     private readonly WebhookNotifier _webhookNotifier;
     private readonly BlockMessenger _messenger;
@@ -56,6 +57,7 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
     /// </summary>
     /// <param name="tracker">The slot tracker.</param>
     /// <param name="enforcedDevices">The devices the reactive limiter just stopped.</param>
+    /// <param name="castReceivers">The cast receivers playing with another device's token.</param>
     /// <param name="activityLogger">The activity log writer for blocked streams.</param>
     /// <param name="webhookNotifier">The webhook notifier.</param>
     /// <param name="messenger">The blocked-message sender.</param>
@@ -71,6 +73,7 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
     public StreamGateFilter(
         StreamSlotTracker tracker,
         EnforcedDeviceRegistry enforcedDevices,
+        CastReceiverRegistry castReceivers,
         BlockActivityLogger activityLogger,
         WebhookNotifier webhookNotifier,
         BlockMessenger messenger,
@@ -86,6 +89,7 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
     {
         _tracker = tracker;
         _enforcedDevices = enforcedDevices;
+        _castReceivers = castReceivers;
         _activityLogger = activityLogger;
         _webhookNotifier = webhookNotifier;
         _messenger = messenger;
@@ -112,8 +116,7 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
         var transcodeRule = configuration?.MaxTranscodesPerUser > 0;
         if (kind == GateKind.None
             || configuration is null
-            || (!hardBlock && !transcodeRule)
-            || (kind == GateKind.StartupCheck && (!hardBlock || !configuration.BlockPlaybackInfo)))
+            || (!hardBlock && !transcodeRule))
         {
             await next().ConfigureAwait(false);
             return;
@@ -150,10 +153,24 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
             }
 
             (userId, deviceId) = identity.Value;
+            if (kind == GateKind.StartupCheck)
+            {
+                RememberCastReceiver(context, userId, deviceId);
+            }
+            else
+            {
+                deviceId = ResolveCastReceiver(context, userId, deviceId);
+            }
         }
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "Stream gate could not resolve the request identity; letting the request through");
+            await next().ConfigureAwait(false);
+            return;
+        }
+
+        if (kind == GateKind.StartupCheck && (!hardBlock || !configuration.BlockPlaybackInfo))
+        {
             await next().ConfigureAwait(false);
             return;
         }
@@ -504,6 +521,48 @@ public sealed class StreamGateFilter : IAsyncResourceFilter
         }
 
         return string.IsNullOrEmpty(deviceId) ? "(unknown-device)" : deviceId;
+    }
+
+    // A negotiation that names another device than the one its token belongs to comes from a
+    // cast receiver, see CastReceiverRegistry.
+    private void RememberCastReceiver(ResourceExecutingContext context, Guid userId, string deviceId)
+    {
+        try
+        {
+            var request = context.HttpContext.Request;
+            var token = RequestTokens.Find(request.Headers, request.Query);
+            if (!string.IsNullOrEmpty(token) && Guid.TryParse(GetItemId(context), out var itemId))
+            {
+                var tokenDevice = _deviceManager.GetDevices(new DeviceQuery { AccessToken = token }).Items.FirstOrDefault();
+                _castReceivers.Remember(userId, tokenDevice?.DeviceId, deviceId, itemId);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogDebug(ex, "Stream gate could not look for a cast receiver");
+        }
+    }
+
+    // Only for requests that say nothing about their device but the token's owner.
+    private string ResolveCastReceiver(ResourceExecutingContext context, Guid userId, string deviceId)
+    {
+        var request = context.HttpContext.Request;
+        if (!string.IsNullOrEmpty(request.Query["deviceId"].FirstOrDefault())
+            || !string.IsNullOrEmpty(request.Headers["Authorization"].FirstOrDefault())
+            || !string.IsNullOrEmpty(request.Headers["X-Emby-Authorization"].FirstOrDefault())
+            || !Guid.TryParse(GetItemId(context), out var itemId))
+        {
+            return deviceId;
+        }
+
+        return _castReceivers.Resolve(
+            userId,
+            deviceId,
+            itemId,
+            receiver => _sessionManager.Sessions.Any(s =>
+                s.UserId.Equals(userId)
+                && s.NowPlayingItem?.Id.Equals(itemId) == true
+                && string.Equals(s.DeviceId, receiver, StringComparison.OrdinalIgnoreCase)));
     }
 
     private bool IsThemeMedia(ResourceExecutingContext context)

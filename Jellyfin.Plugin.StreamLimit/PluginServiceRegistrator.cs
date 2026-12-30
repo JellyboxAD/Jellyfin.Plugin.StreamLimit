@@ -27,6 +27,7 @@ public class PluginServiceRegistrator : IPluginServiceRegistrator
         serviceCollection.AddSingleton<PlaybackTracker>();
         serviceCollection.AddSingleton<PlaybackLimitEnforcer>();
         serviceCollection.AddSingleton<EnforcedDeviceRegistry>();
+        serviceCollection.AddSingleton<CastReceiverRegistry>();
         serviceCollection.AddSingleton<PlaySessionRegistry>();
         serviceCollection.AddSingleton<StreamEnforcer>();
         serviceCollection.AddSingleton<BlockActivityLogger>();

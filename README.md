@@ -190,6 +190,7 @@ Downloaded/offline items play from the device and cannot be blocked by the serve
 - every block response also carries the resolved title and text in `X-StreamLimit-Title` / `X-StreamLimit-Message` (percent-encoded UTF-8), exposed to cross-origin web clients via `Access-Control-Expose-Headers`;
 - a device counts only while it shows real activity: Jellyfin reports it playing (check-in within 3 minutes), one of its media responses sent bytes within 90 s, or it made a media request within 60 s. A response that stays open without sending anything (half-open connection after the phone slept or lost its network, a paused progressive transcode, a server-side segment wait the client gave up on) stops counting after 90 s; if it starts sending again it counts again; after 30 minutes without a byte it is cut;
 - slots free up when the client reports a stop (unless a response is still sending), when its session ends, or after 60 s without activity; idle slots of a user about to be blocked are freed after 15 s; a clean-up runs every minute;
+- a cast counts as one stream, the TV's: a Chromecast plays with the phone's token, so its media requests are matched to the TV that negotiated the playback;
 - theme songs and backdrop videos played while browsing never hold a slot;
 - requests that cannot be attributed to a user (API keys, anonymous) are never blocked, unless strict mode is on.
 
